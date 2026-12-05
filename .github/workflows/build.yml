@@ -1,0 +1,198 @@
+name: Stranos Build
+
+# Reusable workflow. Publish this repository publicly and pin callers to an
+# immutable tag such as v1.2.3 (see WORKFLOW_ALLOWED_REFS in Stranos).
+on:
+  workflow_call:
+    inputs:
+      project_id:
+        type: string
+        required: true
+      api_url:
+        type: string
+        required: true
+      framework:
+        type: string
+        required: true
+      node_version:
+        type: string
+        default: "22"
+      package_manager:
+        type: string
+        default: "npm"
+      target_arch:
+        type: string
+        default: "amd64"
+      install_command:
+        type: string
+        default: ""
+      build_command:
+        type: string
+        default: ""
+      output_dir:
+        type: string
+        default: ""
+
+jobs:
+  build:
+    runs-on: ${{ inputs.target_arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      API_URL: ${{ inputs.api_url }}
+      PROJECT_ID: ${{ inputs.project_id }}
+      FRAMEWORK: ${{ inputs.framework }}
+      NODE_VERSION: ${{ inputs.node_version }}
+      PACKAGE_MANAGER: ${{ inputs.package_manager }}
+      TARGET_ARCH: ${{ inputs.target_arch }}
+      INSTALL_COMMAND: ${{ inputs.install_command }}
+      BUILD_COMMAND: ${{ inputs.build_command }}
+      OUTPUT_DIR: ${{ inputs.output_dir }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Fetch Stranos scripts
+        run: |
+          set -euo pipefail
+          wf="$GITHUB_WORKFLOW_REF"
+          ref="${wf##*@}"
+          repo="${wf%%/.github/workflows/*}"
+          rm -rf .stranos
+          git init -q .stranos
+          git -C .stranos remote add origin "https://github.com/$repo"
+          git -C .stranos fetch -q --depth 1 origin "$ref"
+          git -C .stranos checkout -q FETCH_HEAD
+
+      - name: Prepare helper
+        run: |
+          cat > "$RUNNER_TEMP/stranos.sh" <<'SH'
+          set -euo pipefail
+          aud="${STRANOS_AUDIENCE:-$API_URL}"
+          token() {
+            curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value
+          }
+          api() {
+            curl -sSf -X "$1" -H "Authorization: Bearer $(token)" \
+              -H "Content-Type: application/json" "$API_URL$2" ${3:+-d "$3"}
+          }
+          event() {
+            api POST "/api/v1/ci/builds/$RELEASE_ID/events" \
+              "$(jq -nc --arg s "$1" --arg m "$2" '{stage:$s,level:"info",message:$m}')" >/dev/null || true
+          }
+          fail() {
+            api POST "/api/v1/ci/builds/$RELEASE_ID/events" \
+              "$(jq -nc --arg s "$1" --arg m "$2" '{stage:$s,level:"error",message:$m,fatal:true}')" >/dev/null || true
+          }
+          stream_logs() {
+            local offset=0 size chunk
+            while true; do
+              if [ -f build.log ]; then
+                size=$(wc -c < build.log)
+                if [ "$size" -gt "$offset" ]; then
+                  chunk=$(tail -c +$((offset + 1)) build.log | head -c 200000 || true)
+                  if [ -n "$chunk" ]; then
+                    curl -sS -X POST -H "Authorization: Bearer $(token)" \
+                      -H "Content-Type: application/json" \
+                      "$API_URL/api/v1/ci/builds/$RELEASE_ID/logs" \
+                      -d "$(printf '%s' "$chunk" | jq -R -s 'split("\n") | {lines: .}')" >/dev/null || true
+                    sent=$(printf '%s' "$chunk" | wc -c)
+                    offset=$((offset + sent))
+                  else
+                    offset=$size
+                  fi
+                fi
+              fi
+              sleep 2
+            done
+          }
+          SH
+
+      - name: Register build
+        id: reg
+        run: |
+          source "$RUNNER_TEMP/stranos.sh"
+          body=$(jq -nc \
+            --arg p "$PROJECT_ID" \
+            --argjson rid "$GITHUB_RUN_ID" \
+            --argjson att "$GITHUB_RUN_ATTEMPT" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg sha "$GITHUB_SHA" \
+            --arg ref "$GITHUB_REF" \
+            --arg msg "$(git log -1 --pretty=%s)" \
+            --arg au "$(git log -1 --pretty=%an)" \
+            '{project_id:$p,run_id:$rid,run_attempt:$att,run_url:$url,sha:$sha,ref:$ref,commit_message:$msg,commit_author:$au}')
+          res=$(api POST /api/v1/ci/builds "$body")
+          echo "RELEASE_ID=$(echo "$res" | jq -r .release_id)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        if: inputs.framework != 'go'
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Enable corepack
+        if: inputs.framework != 'go' && inputs.package_manager == 'yarn'
+        run: corepack enable
+
+      - uses: pnpm/action-setup@v4
+        if: inputs.framework != 'go' && inputs.package_manager == 'pnpm'
+        with:
+          version: 9
+
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.framework != 'go' && inputs.package_manager == 'bun'
+
+      - uses: actions/setup-go@v5
+        if: inputs.framework == 'go'
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        run: |
+          source "$RUNNER_TEMP/stranos.sh"
+          event build "Install dependencies and build"
+          script=".stranos/scripts/build-${FRAMEWORK}.sh"
+          if [ ! -f "$script" ]; then
+            echo "unsupported framework: $FRAMEWORK" >&2
+            exit 1
+          fi
+          stream_logs &
+          STREAM_PID=$!
+          set +e
+          bash "$script" 2>&1 | tee build.log
+          STATUS=${PIPESTATUS[0]}
+          sleep 2
+          kill "$STREAM_PID" 2>/dev/null || true
+          wait "$STREAM_PID" 2>/dev/null || true
+          exit "$STATUS"
+
+      - name: Package
+        run: |
+          source "$RUNNER_TEMP/stranos.sh"
+          event upload "Packaging artifact"
+          bash ".stranos/scripts/package-${FRAMEWORK}.sh"
+          tar -C out -czf artifact.tar.gz .
+
+      - name: Upload
+        run: |
+          source "$RUNNER_TEMP/stranos.sh"
+          sha=$(sha256sum artifact.tar.gz | cut -d' ' -f1)
+          token=$(token)
+          curl -sSf -X PUT "$API_URL/api/v1/ci/builds/$RELEASE_ID/artifact" \
+            -H "Authorization: Bearer $token" \
+            -H "Content-Type: application/gzip" \
+            -H "X-Artifact-Sha256: $sha" \
+            --data-binary @artifact.tar.gz
+
+      - name: Report failure
+        if: failure()
+        run: |
+          source "$RUNNER_TEMP/stranos.sh" || exit 0
+          if [ -n "${RELEASE_ID:-}" ]; then
+            [ -f build.log ] && tail -n 200 build.log | sed 's/"/\\"/g' >/dev/null || true
+            fail build "Workflow gagal, lihat log di GitHub Actions"
+          fi
