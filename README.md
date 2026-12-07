@@ -21,5 +21,12 @@ The reusable workflow checks this repository out at the same ref that GitHub
 reports in `GITHUB_WORKFLOW_REF` into `.stranos/`, then runs the matching
 build/package script. The repository must stay public so the checkout works
 without a token. Add a new framework by adding `build-<name>.sh` and
-`package-<name>.sh`; only `nextjs`, `nuxt`, `static`, and `go` are accepted by
-Stranos today.
+`package-<name>.sh`; only `nextjs`, `nuxt`, `static`, `node`, and `go` are
+accepted by Stranos today.
+
+Plain Node services (Express, Fastify, Koa, `node:http`, NestJS) use
+`scripts/build-node.sh` and `scripts/package-node.sh`. The entry file comes from
+`"start": "node <file>"`, then `main`, then a conventional filename
+(`server.js`, `index.js`, `app.js`, `dist/index.js`, `src/index.js`). Only
+production dependencies are shipped; dev dependencies from the build step never
+reach the server.
