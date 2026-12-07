@@ -17,6 +17,9 @@ on:
       node_version:
         type: string
         default: "22"
+      bun_version:
+        type: string
+        default: "1.4.5"
       package_manager:
         type: string
         default: "npm"
@@ -45,6 +48,7 @@ jobs:
       PROJECT_ID: ${{ inputs.project_id }}
       FRAMEWORK: ${{ inputs.framework }}
       NODE_VERSION: ${{ inputs.node_version }}
+      BUN_VERSION: ${{ inputs.bun_version }}
       PACKAGE_MANAGER: ${{ inputs.package_manager }}
       TARGET_ARCH: ${{ inputs.target_arch }}
       INSTALL_COMMAND: ${{ inputs.install_command }}

@@ -35,7 +35,7 @@ function fromStart(script) {
   const parts = script.trim().split(/\s+/)
   let i = 0
   while (i < parts.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(parts[i])) i++
-  if (parts[i] === 'node' || parts[i] === 'nodejs') i++
+  if (parts[i] === 'node' || parts[i] === 'nodejs' || parts[i] === 'bun') i++
   const candidate = parts[i]
   if (candidate && /\.(c|m)?js$/.test(candidate) && exists(candidate)) return strip(candidate)
   return null
@@ -56,4 +56,9 @@ JS
 )
 popd >/dev/null
 
-write_manifest node "$(jq -nc --arg e "$entry" '["node",$e]')" 'null'
+start=$(jq -r '.scripts.start // ""' package.json)
+runtime=node
+if printf '%s' "$start" | grep -Eq '^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)*bun([[:space:]]|$)'; then
+  runtime=bun
+fi
+write_manifest "$runtime" "$(jq -nc --arg r "$runtime" --arg e "$entry" '[$r,$e]')" 'null'

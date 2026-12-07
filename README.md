@@ -26,7 +26,9 @@ accepted by Stranos today.
 
 Plain Node services (Express, Fastify, Koa, `node:http`, NestJS) use
 `scripts/build-node.sh` and `scripts/package-node.sh`. The entry file comes from
-`"start": "node <file>"`, then `main`, then a conventional filename
-(`server.js`, `index.js`, `app.js`, `dist/index.js`, `src/index.js`). Only
-production dependencies are shipped; dev dependencies from the build step never
-reach the server.
+`"start": "node <file>"` (or `"start": "bun <file>"`), then `main`, then a
+conventional filename (`server.js`, `index.js`, `app.js`, `dist/index.js`,
+`src/index.js`). When the start script uses Bun the manifest declares
+`runtime.kind = "bun"` and the server runs the entry with the pinned Bun
+release. Only production dependencies are shipped; dev dependencies from the
+build step never reach the server.

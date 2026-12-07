@@ -5,6 +5,7 @@ set -euo pipefail
 
 : "${FRAMEWORK:?FRAMEWORK is required}"
 : "${NODE_VERSION:=22}"
+: "${BUN_VERSION:=1.4.5}"
 : "${PACKAGE_MANAGER:=npm}"
 : "${TARGET_ARCH:=amd64}"
 : "${GITHUB_SHA:=unknown}"
@@ -38,14 +39,16 @@ run_build() {
 
 # write_manifest <kind> <cmd-json> <static-json>
 write_manifest() {
-  local kind="$1" cmd="$2" static="$3" node="null"
-  if [ "$kind" = "node" ]; then
-    node="\"$NODE_VERSION\""
-  fi
+  local kind="$1" cmd="$2" static="$3" node="null" bun="null"
+  case "$kind" in
+    node) node="\"$NODE_VERSION\"" ;;
+    bun) bun="\"$BUN_VERSION\"" ;;
+  esac
   jq -n \
     --arg fw "$FRAMEWORK" \
     --arg kind "$kind" \
     --argjson node "$node" \
+    --argjson bun "$bun" \
     --argjson cmd "$cmd" \
     --argjson static "$static" \
     --arg sha "$GITHUB_SHA" \
@@ -53,7 +56,7 @@ write_manifest() {
     --arg arch "$TARGET_ARCH" \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{schema:1,framework:$fw,
-      runtime:{kind:$kind,node:$node,cmd:$cmd},
+      runtime:{kind:$kind,node:$node,bun:$bun,cmd:$cmd},
       static:$static,
       health:{path:"/",timeout_s:30},
       build:{sha:$sha,ref:$ref,built_at:$at,arch:$arch}}' > out/manifest.json
