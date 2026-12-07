@@ -56,16 +56,15 @@ jobs:
           fetch-depth: 1
 
       - name: Fetch Stranos scripts
-        run: |
-          set -euo pipefail
-          wf="$GITHUB_WORKFLOW_REF"
-          ref="${wf##*@}"
-          repo="${wf%%/.github/workflows/*}"
-          rm -rf .stranos
-          git init -q .stranos
-          git -C .stranos remote add origin "https://github.com/$repo"
-          git -C .stranos fetch -q --depth 1 origin "$ref"
-          git -C .stranos checkout -q FETCH_HEAD
+        # Inside a reusable workflow `github.workflow_ref` points at the caller
+        # repository, which is often private. `job.workflow_*` identifies this
+        # workflow's own repository, so the helper scripts can always be fetched.
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .stranos
+          fetch-depth: 1
 
       - name: Prepare helper
         run: |

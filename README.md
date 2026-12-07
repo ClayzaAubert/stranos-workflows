@@ -17,9 +17,9 @@ created projects (for example `v1`).
 - `scripts/build-<framework>.sh` — install and build one framework.
 - `scripts/package-<framework>.sh` — assemble `out/` and write `out/manifest.json`.
 
-The reusable workflow checks this repository out at the same ref that GitHub
-reports in `GITHUB_WORKFLOW_REF` into `.stranos/`, then runs the matching
-build/package script. The repository must stay public so the checkout works
+The reusable workflow checks this repository out into `.stranos/` using the
+`job.workflow_repository`/`job.workflow_sha` context (which identifies the reused
+workflow itself), then runs the matching build/package script. The repository must stay public so the checkout works
 without a token. Add a new framework by adding `build-<name>.sh` and
 `package-<name>.sh`; only `nextjs`, `nuxt`, `static`, `node`, and `go` are
 accepted by Stranos today.
